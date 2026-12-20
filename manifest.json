@@ -1,0 +1,18 @@
+{
+  "name": "Despejamiento de Fresnel",
+  "short_name": "Fresnel",
+  "description": "Primera zona de Fresnel y obstáculos (A17)",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F7F9FC",
+  "theme_color": "#13294B",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
