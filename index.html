@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Despejamiento de Fresnel — Heynner Ruiz</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg">
+  <meta name="theme-color" content="#13294B">
+  <style>
+    body { font-family: system-ui, sans-serif; background: #F7F9FC; color: #13294B; margin: 0; padding: 14px; }
+    .card { max-width: 500px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    h1 { font-size: 1.25rem; margin: 0 0 4px; }
+    .sub { font-size: 0.85rem; color: #555; margin-bottom: 12px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label { display: block; font-weight: 600; font-size: 0.85rem; margin-top: 8px; }
+    input, select, button { width: 100%; padding: 9px; margin-top: 3px; border-radius: 8px; border: 1px solid #cbd5e1; box-sizing: border-box; font-size: 0.95rem; }
+    button { background: #13294B; color: #fff; border: none; font-weight: 700; margin-top: 14px; cursor: pointer; }
+    .res { margin-top: 14px; padding: 12px; border-radius: 8px; font-size: 0.92rem; line-height: 1.5; }
+    .ok { background: #ecfdf5; border-left: 5px solid #059669; }
+    .fail { background: #fef2f2; border-left: 5px solid #dc2626; }
+    svg { width: 100%; height: auto; margin-top: 14px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1>📡 Despejamiento de Fresnel</h1>
+  <div class="sub">U.D.2 · Actividad A17 · Alumno: Heynner Ruiz</div>
+
+  <div class="grid">
+    <div><label>Frecuencia f (GHz):</label><input type="number" id="freq" value="2.4" step="0.1"></div>
+    <div><label>Longitud vano D (km):</label><input type="number" id="distD" value="1.4" step="0.1"></div>
+    <div><label>Altura antena A (m):</label><input type="number" id="hA" value="10" step="0.1"></div>
+    <div><label>Altura antena B (m):</label><input type="number" id="hB" value="10" step="0.1"></div>
+    <div><label>Posición obstáculo d1 (km):</label><input type="number" id="d1" value="0.4" step="0.05"></div>
+    <div><label>Altura obstáculo (m):</label><input type="number" id="hObs" value="6.41" step="0.01"></div>
+  </div>
+
+  <div class="grid">
+    <div><label>Despejamiento exigido (%):</label><input type="number" id="pctReq" value="60" step="1"></div>
+    <div>
+      <label>Abombamiento terrestre (Nivel 2):</label>
+      <select id="factorK">
+        <option value="0" selected>Sin abombamiento (plano)</option>
+        <option value="1.3333333333">K = 4/3 (Estándar)</option>
+        <option value="0.6666666667">K = 2/3 (Subrefracción)</option>
+      </select>
+    </div>
+  </div>
+
+  <button type="button" onclick="calcular()">Calcular despejamiento</button>
+  <div class="res" id="salida" style="display:none;"></div>
+  <svg id="svgVano" viewBox="0 0 460 220"></svg>
+</div>
+
+<script>
+// ==================== LÓGICA DE CÁLCULO (SEPARADA DE LA INTERFAZ) ====================
+// Calcula el radio de la 1ª zona de Fresnel (m) con d1, D en km y f en GHz
+function radioFresnel(d1Km, dTotalKm, fGhz) {
+  const d2Km = dTotalKm - d1Km;
+  if (d1Km <= 0 || d2Km <= 0 || fGhz <= 0) return 0;
+  return 17.32 * Math.sqrt((d1Km * d2Km) / (fGhz * dTotalKm));
+}
+
+// Interpola la altura de la línea de vista (m) en el punto d1
+function alturaLOS(hA, hB, d1Km, dTotalKm) {
+  return hA + (hB - hA) * (d1Km / dTotalKm);
+}
+
+// Calcula el abombamiento terrestre (m) para un factor K dado (0 si plano)
+function abombamiento(d1Km, dTotalKm, K) {
+  if (!K || K <= 0) return 0;
+  const d2Km = dTotalKm - d1Km;
+  return (d1Km * d2Km) / (12.74 * K);
+}
+
+// Calcula la altura máxima permitida (m) exigiendo pctExigido% libre
+function alturaMaxima(hLos, r1, pctExigido, b) {
+  return hLos - b - (pctExigido / 100) * r1;
+}
+
+// Calcula el porcentaje de la 1ª zona de Fresnel que queda libre (%)
+function porcentajeLibre(hLos, hObs, r1, b) {
+  if (r1 <= 0) return 0;
+  return ((hLos - b - hObs) / r1) * 100;
+}
+
+// ==================== INTERFAZ Y DIBUJO SVG (NIVEL 2) ====================
+function calcular() {
+  const f = parseFloat(document.getElementById('freq').value) || 0;
+  const D = parseFloat(document.getElementById('distD').value) || 0;
+  const hA = parseFloat(document.getElementById('hA').value) || 0;
+  const hB = parseFloat(document.getElementById('hB').value) || 0;
+  const d1 = parseFloat(document.getElementById('d1').value) || 0;
+  const hObs = parseFloat(document.getElementById('hObs').value) || 0;
+  const pctReq = parseFloat(document.getElementById('pctReq').value) || 60;
+  const K = parseFloat(document.getElementById('factorK').value) || 0;
+
+  const box = document.getElementById('salida');
+  if (D <= 0 || d1 <= 0 || d1 >= D || f <= 0) {
+    box.className = 'res fail';
+    box.innerHTML = '<strong>Error:</strong> Verifica que D > 0, f > 0 y 0 < d1 < D.';
+    box.style.display = 'block';
+    return;
+  }
+
+  const r1 = radioFresnel(d1, D, f);
+  const hLos = alturaLOS(hA, hB, d1, D);
+  const b = abombamiento(d1, D, K);
+  const hMax = alturaMaxima(hLos, r1, pctReq, b);
+  const libre = porcentajeLibre(hLos, hObs, r1, b);
+  const valido = libre >= pctReq;
+
+  box.className = valido ? 'res ok' : 'res fail';
+  box.innerHTML = `
+    <strong>Radio 1.ª zona Fresnel (r₁):</strong> ${r1.toFixed(2)} m<br>
+    <strong>Altura línea de vista (h_LOS):</strong> ${hLos.toFixed(2)} m<br>
+    <strong>Abombamiento terrestre (b):</strong> ${b.toFixed(2)} m<br>
+    <strong>Altura máx. permitida (${pctReq}%):</strong> ${hMax.toFixed(2)} m<br>
+    <strong>Zona libre actual:</strong> ${libre.toFixed(2)} % —
+    <strong>${valido ? 'ENLACE CORRECTO ✅' : 'ENLACE OBSTRUIDO ❌'}</strong>
+  `;
+  box.style.display = 'block';
+  dibujarVano(D, hA, hB, d1, hObs, r1, b, valido);
+}
+
+function dibujarVano(D, hA, hB, d1, hObs, r1, b, valido) {
+  const svg = document.getElementById('svgVano');
+  const xA = 45, xB = 415, yBase = 185;
+  const maxH = Math.max(hA, hB, hObs, hA + r1, hB + r1, 12) * 1.15;
+  const escalaY = 140 / maxH;
+  const yA = yBase - hA * escalaY;
+  const yB = yBase - hB * escalaY;
+  const xObs = xA + (d1 / D) * (xB - xA);
+  const yObsTop = yBase - (hObs + b) * escalaY;
+  const rMidPx = r1 * escalaY;
+  const yLosMid = (yA + yB) / 2;
+  const colObs = valido ? '#059669' : '#dc2626';
+
+  svg.innerHTML = `
+    <line x1="20" y1="${yBase}" x2="440" y2="${yBase}" stroke="#64748b" stroke-width="2"/>
+    <ellipse cx="${(xA+xB)/2}" cy="${yLosMid}" rx="${(xB-xA)/2}" ry="${rMidPx}" fill="#0072b2" fill-opacity="0.14" stroke="#0072b2" stroke-width="1.2"/>
+    <ellipse cx="${(xA+xB)/2}" cy="${yLosMid}" rx="${(xB-xA)/2}" ry="${rMidPx*0.6}" fill="#0072b2" fill-opacity="0.18" stroke="#0072b2" stroke-dasharray="4,3"/>
+    <line x1="${xA}" y1="${yBase}" x2="${xA}" y2="${yA}" stroke="#13294B" stroke-width="4"/>
+    <line x1="${xB}" y1="${yBase}" x2="${xB}" y2="${yB}" stroke="#13294B" stroke-width="4"/>
+    <line x1="${xA}" y1="${yA}" x2="${xB}" y2="${yB}" stroke="#13294B" stroke-width="1.5" stroke-dasharray="5,3"/>
+    <rect x="${xObs-7}" y="${yObsTop}" width="14" height="${Math.max(2, yBase - yObsTop)}" fill="${colObs}" opacity="0.85"/>
+    <text x="${xA}" y="${yA-6}" font-size="10" font-weight="bold" text-anchor="middle">A (${hA}m)</text>
+    <text x="${xB}" y="${yB-6}" font-size="10" font-weight="bold" text-anchor="middle">B (${hB}m)</text>
+    <text x="${xObs}" y="18" font-size="10.5" font-weight="bold" fill="${colObs}" text-anchor="middle">Obstáculo: ${hObs}m (b=${b.toFixed(2)}m)</text>
+  `;
+}
+calcular();
+</script>
+</body>
+</html>
